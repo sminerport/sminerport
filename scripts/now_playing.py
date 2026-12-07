@@ -1,26 +1,33 @@
 #!/usr/bin/env python3
-"""Render a "now playing / recently played" card from Last.fm as a static SVG.
+"""Render a "now playing / recently played" card from Spotify as a static SVG.
 
 Run by .github/workflows/now-playing.yml, which publishes the result to the
 `output` branch so the profile README can embed it without any live server.
 
-    LASTFM_API_KEY=... python3 scripts/now_playing.py --user ScottDataScienc --out dist/now-playing.svg
+    SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... SPOTIFY_REFRESH_TOKEN=... \\
+        python3 scripts/now_playing.py --out dist/now-playing.svg
     python3 scripts/now_playing.py --sample --out /tmp/sample.svg   # render without hitting the API
+
+scripts/spotify_auth.py creates the refresh token. Spotify expires it after six
+months; when a run fails with `invalid_grant`, run that script again.
 """
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from xml.sax.saxutils import escape
 
-API = "https://ws.audioscrobbler.com/2.0/"
+TOKEN_URL = "https://accounts.spotify.com/api/token"
+API = "https://api.spotify.com/v1"
+ENV = ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN")
 USER_AGENT = "sminerport-profile-now-playing/1.0 (+https://github.com/sminerport/sminerport)"
-PLACEHOLDER_ART = "2a96cbd8b46e442fc41c2b86b821562f"  # Last.fm's "no artwork" image
 
 # Card geometry (CSS pixels).
 WIDTH, HEIGHT = 480, 132
@@ -33,42 +40,104 @@ BG, FG, MUTED, ACCENT, RULE = "#212121", "#ffffff", "#b3b3b3", "#1db954", "#3333
 FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
 
 
+class Unavailable(Exception):
+    """Spotify could not be reached or is overloaded; the next run may well succeed."""
+
+
 def fetch(url, timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
 
-def latest_track(user, api_key):
-    """Return the newest scrobble (or the track playing right now) as a dict, or None."""
-    query = urllib.parse.urlencode(
-        {"method": "user.getrecenttracks", "user": user, "api_key": api_key, "format": "json", "limit": 1}
+def spotify(url, headers, data=None, attempts=3):
+    """Call Spotify and return (status, parsed JSON or None for an empty body).
+
+    Outages and rate limits are retried, then raised as Unavailable. Other error
+    statuses are returned for the caller to explain.
+    """
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, **headers})
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                status, body = resp.status, resp.read()
+        except urllib.error.HTTPError as exc:
+            status, body = exc.code, exc.read()
+        except (OSError, http.client.HTTPException) as exc:  # DNS, refused, reset, timed out
+            status, body = None, str(exc).encode()
+        if status is not None and status != 429 and status < 500:
+            try:
+                return status, json.loads(body) if body.strip() else None
+            except ValueError:
+                return status, {"error": body[:200].decode("utf-8", "replace")}
+        if attempt < attempts:
+            time.sleep(2 * attempt)
+    reason = f"HTTP {status}" if status else body.decode("utf-8", "replace")
+    raise Unavailable(f"{url.split('?')[0]}: {reason}")
+
+
+def token_request(client_id, client_secret, **form):
+    """POST a grant to Spotify's token endpoint and return the parsed response."""
+    basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode("ascii")
+    status, data = spotify(
+        TOKEN_URL,
+        {"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"},
+        data=urllib.parse.urlencode(form).encode(),
     )
-    try:
-        body = fetch(f"{API}?{query}")
-    except urllib.error.HTTPError as exc:
-        body = exc.read()  # Last.fm sends its error JSON with a 4xx status
-    data = json.loads(body)
-    if "error" in data:
-        raise RuntimeError(f"Last.fm error {data['error']}: {data.get('message')}")
-    tracks = data["recenttracks"].get("track", [])
-    if isinstance(tracks, dict):  # Last.fm returns a bare object when there is exactly one
-        tracks = [tracks]
-    if not tracks:
-        return None
-    t = tracks[0]
-    images = {img["size"]: img["#text"] for img in t.get("image", [])}
-    art = images.get("large") or images.get("extralarge") or ""
-    if PLACEHOLDER_ART in art:
-        art = ""
+    if status != 200:
+        data = data or {}
+        hint = (
+            " The refresh token has expired or been revoked: run scripts/spotify_auth.py again."
+            if data.get("error") == "invalid_grant" and form.get("grant_type") == "refresh_token"
+            else ""
+        )
+        raise RuntimeError(
+            f"Spotify token request failed (HTTP {status}): "
+            f"{data.get('error')}: {data.get('error_description')}.{hint}"
+        )
+    return data
+
+
+def api_get(path, token):
+    """GET a Web API path; None when Spotify has nothing to report (204)."""
+    status, data = spotify(f"{API}{path}", {"Authorization": f"Bearer {token}"})
+    if status not in (200, 204):
+        error = (data or {}).get("error")
+        message = error.get("message") if isinstance(error, dict) else error
+        raise RuntimeError(f"Spotify GET {path.split('?')[0]} failed (HTTP {status}): {message}")
+    return data
+
+
+def pick_art(images):
+    """Smallest cover that stays sharp at 2x; Spotify offers 640, 300 and 64 px."""
+    sized = sorted((i for i in images if i.get("url")), key=lambda i: i.get("width") or 0)
+    for img in sized:
+        if (img.get("width") or 0) >= 2 * ART:
+            return img["url"]
+    return sized[-1]["url"] if sized else ""
+
+
+def track_dict(item, now_playing):
+    album = item.get("album") or {}
     return {
-        "name": t.get("name", ""),
-        "artist": t.get("artist", {}).get("#text", ""),
-        "album": t.get("album", {}).get("#text", ""),
-        "url": t.get("url", ""),
-        "now_playing": t.get("@attr", {}).get("nowplaying") == "true",
-        "art_url": art,
+        "name": item.get("name", ""),
+        "artist": ", ".join(a.get("name", "") for a in item.get("artists") or []),
+        "album": album.get("name", ""),
+        "url": (item.get("external_urls") or {}).get("spotify", ""),
+        "now_playing": now_playing,
+        "art_url": pick_art(album.get("images") or []),
     }
+
+
+def latest_track(token):
+    """Return the track playing now, else the last one played, as a dict; None without history."""
+    current = api_get("/me/player/currently-playing", token) or {}
+    item = current.get("item")  # null for podcasts and ads; a paused track still counts
+    if item and item.get("type", "track") == "track":
+        return track_dict(item, now_playing=bool(current.get("is_playing")))
+    recent = api_get("/me/player/recently-played?limit=1", token) or {}
+    items = recent.get("items") or []
+    return track_dict(items[0]["track"], now_playing=False) if items else None
 
 
 def art_data_uri(url):
@@ -123,12 +192,12 @@ def render(track):
         subtitle = clip(track["artist"] + (f" · {track['album']}" if track["album"] else ""), 44)
         art = art_data_uri(track["art_url"])
     else:
-        status, title, subtitle, art = "RECENTLY PLAYED", "Nothing scrobbled yet", "Check back soon", None
+        status, title, subtitle, art = "RECENTLY PLAYED", "Nothing played yet", "Check back soon", None
 
     if art:
         art_svg = f'<image href="{art}" x="{PAD}" y="{PAD}" width="{ART}" height="{ART}" clip-path="url(#art)" preserveAspectRatio="xMidYMid slice"/>'
     else:
-        # Simple note glyph on a muted tile when Last.fm has no artwork.
+        # Simple note glyph on a muted tile when there is no artwork.
         cx, cy = PAD + ART / 2, PAD + ART / 2
         art_svg = (
             f'<rect x="{PAD}" y="{PAD}" width="{ART}" height="{ART}" rx="8" fill="{RULE}"/>'
@@ -169,7 +238,7 @@ def render(track):
   <g>
     {equalizer(now_playing, TEXT_X, eq_y, TEXT_W - 50)}
   </g>
-  <text x="{WIDTH - PAD}" y="{HEIGHT - PAD - 4}" text-anchor="end" font-size="10" fill="{MUTED}" opacity="0.8">Last.fm</text>
+  <text x="{WIDTH - PAD}" y="{HEIGHT - PAD - 4}" text-anchor="end" font-size="10" fill="{MUTED}" opacity="0.8">Spotify</text>
 </svg>
 """
 
@@ -178,7 +247,7 @@ SAMPLE = {
     "name": "Say Hello 2 Heaven - 25th Anniversary Mix",
     "artist": "Temple of the Dog",
     "album": "Temple of the Dog",
-    "url": "https://www.last.fm/music/Temple+of+the+Dog/_/Say+Hello+2+Heaven",
+    "url": "",
     "now_playing": True,
     "art_url": "",
 }
@@ -186,19 +255,27 @@ SAMPLE = {
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--user", default="ScottDataScienc", help="Last.fm username")
     ap.add_argument("--out", required=True, help="where to write the SVG")
-    ap.add_argument("--sample", action="store_true", help="render built-in sample data instead of calling Last.fm")
+    ap.add_argument("--sample", action="store_true", help="render built-in sample data instead of calling Spotify")
     ap.add_argument("--idle", action="store_true", help="with --sample: render the 'recently played' state")
     args = ap.parse_args()
 
     if args.sample:
         track = dict(SAMPLE, now_playing=not args.idle)
     else:
-        api_key = os.environ.get("LASTFM_API_KEY")
-        if not api_key:
-            sys.exit("LASTFM_API_KEY is not set")
-        track = latest_track(args.user, api_key)
+        missing = [name for name in ENV if not os.environ.get(name)]
+        if missing:
+            sys.exit(f"::error::{', '.join(missing)} not set; run scripts/spotify_auth.py")
+        client_id, client_secret, refresh_token = (os.environ[name] for name in ENV)
+        try:
+            tokens = token_request(client_id, client_secret, grant_type="refresh_token", refresh_token=refresh_token)
+            track = latest_track(tokens["access_token"])
+        except Unavailable as exc:
+            # Not worth a failed run: write nothing so the workflow keeps the published card.
+            print(f"::warning::Spotify unavailable ({exc}); keeping the current card")
+            return
+        except RuntimeError as exc:
+            sys.exit(f"::error::{exc}")
         print(f"latest track: {json.dumps(track)}")
 
     svg = render(track)

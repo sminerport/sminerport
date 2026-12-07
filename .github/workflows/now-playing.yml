@@ -20,14 +20,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Render the card from Last.fm
+      # Secrets come from scripts/spotify_auth.py; the refresh token lasts six months.
+      - name: Render the card from Spotify
         env:
-          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
-        run: python3 scripts/now_playing.py --user ScottDataScienc --out dist/now-playing.svg
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
+          SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
+        run: python3 scripts/now_playing.py --out dist/now-playing.svg
 
       # The README embeds
       # https://raw.githubusercontent.com/sminerport/sminerport/output/now-playing.svg
+      # No file means Spotify was unreachable this time: keep the card already published.
       - name: Publish to the output branch
+        if: hashFiles('dist/now-playing.svg') != ''
         run: |
           scripts/publish_output.sh dist 'chore: update now-playing card'
         env:
