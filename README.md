@@ -69,6 +69,6 @@ More projects are pinned below and listed under [repositories](https://github.co
 
 <p align="center">
   <a href="https://www.last.fm/user/ScottDataScienc">
-    <img src="https://raw.githubusercontent.com/sminerport/sminerport/output/now-playing.svg" alt="What I'm listening to, via Last.fm. Refreshed every 30 minutes." width="480">
+    <img src="https://raw.githubusercontent.com/sminerport/sminerport/output/now-playing.svg" alt="What I'm listening to on Spotify. Refreshed every 30 minutes." width="480">
   </a>
 </p>
