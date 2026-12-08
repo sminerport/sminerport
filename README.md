@@ -68,7 +68,7 @@ More projects are pinned below and listed under [repositories](https://github.co
 ## Listening to
 
 <p align="center">
-  <a href="https://www.last.fm/user/ScottDataScienc">
+  <a href="https://open.spotify.com/user/scottminer1205">
     <img src="https://raw.githubusercontent.com/sminerport/sminerport/output/now-playing.svg" alt="What I'm listening to on Spotify. Refreshed every 30 minutes." width="480">
   </a>
 </p>
