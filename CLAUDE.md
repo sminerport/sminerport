@@ -1,9 +1,9 @@
 # sminerport profile repo
 
-GitHub profile README. `main` is the default branch and is what the profile renders; `dev` mirrors it.
+GitHub profile README. `main` is the default branch and is what the profile renders. `dev` was removed on 2026-12-07 (nothing read it); do not recreate it.
 
 ## Branches and merging
-- `main` and `dev` reject direct pushes (ruleset: PR required, no deletion, no force-push, no bypass). Work on a branch, then `gh pr create --fill --base main` and `gh pr merge --merge --delete-branch`.
+- `main` rejects direct pushes (ruleset "Protect main": PR required, no deletion, no force-push, no bypass). Work on a branch, then `gh pr create --fill --base main` and `gh pr merge --merge --delete-branch`.
 - `output` is an orphan branch rewritten by workflows via `scripts/publish_output.sh`. Never check it out or push to it by hand; the README embeds raw URLs from it.
 - After merging: `git switch main && git pull --ff-only && git fetch --prune`.
 
