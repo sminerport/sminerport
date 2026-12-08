@@ -15,6 +15,7 @@ GitHub profile README. `main` is the default branch and is what the profile rend
 ## Workflows
 - `update-blog.yml` hourly: commits to `bot/blog-posts`, opens and merges a PR. A no-change run deletes the branch.
 - `now-playing.yml` every 30 min: `scripts/now_playing.py` renders Spotify's current or last track to `now-playing.svg` on `output`. Needs secrets `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REFRESH_TOKEN`, all set by `python3 scripts/spotify_auth.py` (interactive; the user runs it). The refresh token expires after 6 months: a run failing with `invalid_grant` means run that script again. A Spotify outage skips the publish and leaves the run green with a warning.
+- Spotify app (owner needs Premium) must list the redirect URI `http://127.0.0.1:8888/callback` exactly; Spotify rejects `localhost` and any trailing character.
 - `profile-3d.yml` nightly: 3D graph to `output/profile-3d-contrib/`. Uses secret `PAT_3D` if valid, else `GITHUB_TOKEN`. Private-repo detail in the radar/language charts needs a classic token with `repo` AND `read:user`; `repo` alone returns public repos only. Action is pinned to a release on purpose.
 - Anything writing to `output` must use `concurrency: group: output-branch`.
 - Don't add `push` triggers to workflows that commit; bot pushes would loop or trip the ruleset.
@@ -24,7 +25,9 @@ GitHub profile README. `main` is the default branch and is what the profile rend
 - `python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" .github/workflows/*.yml` before pushing workflow edits.
 - Preview the README as GitHub renders it: `gh api markdown --input body.json` (mode `gfm`) wrapped in github-markdown-css.
 - `gh run list --workflow=<file>.yml` and `gh run view <id> --log-failed` to verify a run.
+- Test a workflow change against live secrets before merging: `gh workflow run <file>.yml --ref <branch> -R sminerport/sminerport`, then `gh run watch <id> --exit-status`.
 
 ## Gotchas
 - The `gh` CLI token reports public-only contribution counts from GraphQL even with `repo` scope; don't use it to judge activity.
 - Scheduled workflows are disabled after 60 days without commits; the blog action's keepalive handles that.
+- Last.fm's read API needs a paid Pro key since 2026-12-01 (`error 33`); that is why the card reads Spotify.
