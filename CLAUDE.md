@@ -4,6 +4,7 @@ GitHub profile README. `main` is the default branch and is what the profile rend
 
 ## Branches and merging
 - `main` rejects direct pushes (ruleset "Protect main": PR required, no deletion, no force-push, no bypass). Work on a branch, then `gh pr create --fill --base main` and `gh pr merge --merge --delete-branch`.
+- Ruleset id is 26333157. Change it with a partial PUT (`echo '<json of changed fields only>' | gh api -X PUT repos/sminerport/sminerport/rulesets/26333157 --input -`); fields left out are kept.
 - `output` is an orphan branch rewritten by workflows via `scripts/publish_output.sh`. Never check it out or push to it by hand; the README embeds raw URLs from it.
 - After merging: `git switch main && git pull --ff-only && git fetch --prune`.
 
@@ -22,6 +23,7 @@ GitHub profile README. `main` is the default branch and is what the profile rend
 
 ## Testing
 - `python3 scripts/now_playing.py --sample --out /tmp/card.svg` (add `--idle` for the not-playing state); no credentials needed.
+- Logic checks without credentials: import `scripts/now_playing.py` and monkeypatch `now_playing.spotify` (returns `(status, json)`) or `urllib.request.urlopen`.
 - `python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" .github/workflows/*.yml` before pushing workflow edits.
 - Preview the README as GitHub renders it: `gh api markdown --input body.json` (mode `gfm`) wrapped in github-markdown-css.
 - `gh run list --workflow=<file>.yml` and `gh run view <id> --log-failed` to verify a run.
